@@ -90,7 +90,7 @@ function layout(ctx, d, logo) {
 
   // 숫자 세 칸
   const sy = top + headH + 62, colW = (W - 2 * PAD - 112) / 3;
-  [['맞은 것', d.counts.ok], ['일부 같음', d.counts.part], ['얘기할 것', d.counts.bad]].forEach(([lab, n], i) => {
+  [['정한 것', d.counts.decided || 0], ['맞은 것', d.counts.ok], ['얘기할 것', d.counts.bad]].forEach(([lab, n], i) => {
     const cx = x0 + colW * i;
     text(ctx, lab, cx, sy, { font: `700 28px ${BODY}`, color: 'rgba(255,255,255,.8)' });
     text(ctx, String(n), cx, sy + 84, { font: `80px ${DISPLAY}`, color: i === 2 && n ? '#FFD7C9' : '#fff' });
@@ -99,27 +99,17 @@ function layout(ctx, d, logo) {
   });
   y = top + headH + stubH + 64;
 
-  // ---- 얘기할 것 ----
-  const section = (label, color, soft, n) => {
-    ctx.font = `800 30px ${BODY}`; const w = ctx.measureText(label).width + 48;
-    ctx.fillStyle = soft; rrect(ctx, PAD, y, w, 56, 28); ctx.fill();
-    text(ctx, label, PAD + 24, y + 39, { font: `800 30px ${BODY}`, color });
-    text(ctx, `${n}개`, PAD + w + 18, y + 39, { font: `700 30px ${BODY}`, color: C.muted });
-    y += 56 + 24;
-  };
-  const card = (h, bar) => {
-    ctx.save(); ctx.shadowColor = 'rgba(27,42,38,.08)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 6;
-    ctx.fillStyle = C.paper; rrect(ctx, PAD, y, W - 2 * PAD, h, 32); ctx.fill(); ctx.restore();
-    if (bar) { ctx.save(); rrect(ctx, PAD, y, W - 2 * PAD, h, 32); ctx.clip(); ctx.fillStyle = bar; ctx.fillRect(PAD, y, 10, h); ctx.restore(); }
-  };
   const cx = PAD + 48, cw = W - 2 * PAD - 96;
 
+  // ---- 정한 것 (방장이 확정) ----
+  if (d.decided?.length) y = table(ctx, y, d.decided, '정한 것', C.teal, C.tealSoft, cx, cw, C.teal);
+
+  // ---- 얘기할 것 ----
   if (d.bad.length) {
-    section('얘기할 것', C.coral, C.coralSoft, d.bad.length);
+    y = section(ctx, y, '얘기할 것', C.coral, C.coralSoft, d.bad.length);
     for (const q of d.bad.slice(0, MAX_BAD)) {
-      // 높이 재기
       const m = probeHeight(ctx, q, cw);
-      card(m, C.coral);
+      card(ctx, y, m, C.coral);
       let iy = y + 64;
       iy = text(ctx, q.t, cx, iy, { font: `800 38px ${BODY}`, color: C.ink, maxW: cw, lh: 50 });
       if (q.note) { iy += 50; iy = text(ctx, q.note, cx, iy, { font: `700 30px ${BODY}`, color: C.teal, maxW: cw, lh: 42 }); }
@@ -136,34 +126,51 @@ function layout(ctx, d, logo) {
     if (d.bad.length > MAX_BAD) { text(ctx, `외 ${d.bad.length - MAX_BAD}개는 앱에서 볼 수 있어요`, PAD + 8, y + 30, { font: `600 28px ${BODY}`, color: C.muted }); y += 60; }
     y += 32;
   } else {
-    card(170, null);
-    text(ctx, '다 맞았어요!', W / 2, y + 100, { font: `64px ${DISPLAY}`, color: C.teal, align: 'center' });
+    card(ctx, y, 170, null);
+    text(ctx, d.decided?.length ? '다 정했어요!' : '다 맞았어요!', W / 2, y + 100, { font: `64px ${DISPLAY}`, color: C.teal, align: 'center' });
     y += 170 + 56;
   }
 
   // ---- 맞은 것 (모두 같은 답) ----
-  if (d.ok.length) {
-    section('맞은 것', C.teal, C.tealSoft, d.ok.length);
-    const rows = d.ok.slice(0, MAX_OK);
-    const colQ = 330;
-    const rowH = rows.map(r => {
-      ctx.font = `600 30px ${BODY}`; const a = wrap(ctx, r.t, colQ - 24).length;
-      ctx.font = `800 31px ${BODY}`; const b = wrap(ctx, r.a, cw - colQ).length;
-      return Math.max(a, b) * 42 + 40;
-    });
-    const h = rowH.reduce((s, v) => s + v, 0) + 32 + (d.ok.length > MAX_OK ? 70 : 0);
-    card(h, null);
-    let ry = y + 16;
-    rows.forEach((r, i) => {
-      if (i) { ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, ry); ctx.lineTo(cx + cw, ry); ctx.stroke(); }
-      text(ctx, r.t, cx, ry + 52, { font: `600 30px ${BODY}`, color: C.muted, maxW: colQ - 24, lh: 42 });
-      text(ctx, r.a, cx + colQ, ry + 52, { font: `800 31px ${BODY}`, color: C.ink, maxW: cw - colQ, lh: 42 });
-      ry += rowH[i];
-    });
-    if (d.ok.length > MAX_OK) text(ctx, `외 ${d.ok.length - MAX_OK}개`, cx, ry + 44, { font: `600 28px ${BODY}`, color: C.muted });
-    y += h + 56;
-  }
+  if (d.ok.length) y = table(ctx, y, d.ok, '맞은 것', C.ink, C.line, cx, cw);
+  return footer(ctx, y, d, logo);
+}
 
+function section(ctx, y, label, color, soft, n) {
+  ctx.font = `800 30px ${BODY}`; const w = ctx.measureText(label).width + 48;
+  ctx.fillStyle = soft; rrect(ctx, PAD, y, w, 56, 28); ctx.fill();
+  text(ctx, label, PAD + 24, y + 39, { font: `800 30px ${BODY}`, color });
+  text(ctx, `${n}개`, PAD + w + 18, y + 39, { font: `700 30px ${BODY}`, color: C.muted });
+  return y + 56 + 24;
+}
+function card(ctx, y, h, bar) {
+  ctx.save(); ctx.shadowColor = 'rgba(27,42,38,.08)'; ctx.shadowBlur = 24; ctx.shadowOffsetY = 6;
+  ctx.fillStyle = C.paper; rrect(ctx, PAD, y, W - 2 * PAD, h, 32); ctx.fill(); ctx.restore();
+  if (bar) { ctx.save(); rrect(ctx, PAD, y, W - 2 * PAD, h, 32); ctx.clip(); ctx.fillStyle = bar; ctx.fillRect(PAD, y, 10, h); ctx.restore(); }
+}
+// 질문 | 답 두 칸 목록 (정한 것 · 맞은 것)
+function table(ctx, y, list, label, color, soft, cx, cw, bar = null) {
+  y = section(ctx, y, label, color, soft, list.length);
+  const rows = list.slice(0, MAX_OK), colQ = 330;
+  const rowH = rows.map(r => {
+    ctx.font = `600 30px ${BODY}`; const a = wrap(ctx, r.t, colQ - 24).length;
+    ctx.font = `800 31px ${BODY}`; const b = wrap(ctx, r.a, cw - colQ).length;
+    return Math.max(a, b) * 42 + 40;
+  });
+  const h = rowH.reduce((s, v) => s + v, 0) + 32 + (list.length > MAX_OK ? 70 : 0);
+  card(ctx, y, h, bar);
+  let ry = y + 16;
+  rows.forEach((r, i) => {
+    if (i) { ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(cx, ry); ctx.lineTo(cx + cw, ry); ctx.stroke(); }
+    text(ctx, r.t, cx, ry + 52, { font: `600 30px ${BODY}`, color: C.muted, maxW: colQ - 24, lh: 42 });
+    text(ctx, r.a, cx + colQ, ry + 52, { font: `800 31px ${BODY}`, color: bar ? C.teal : C.ink, maxW: cw - colQ, lh: 42 });
+    ry += rowH[i];
+  });
+  if (list.length > MAX_OK) text(ctx, `외 ${list.length - MAX_OK}개`, cx, ry + 44, { font: `600 28px ${BODY}`, color: C.muted });
+  return y + h + 56;
+}
+
+function footer(ctx, y, d, logo) {
   // ---- 아래 ----
   ctx.strokeStyle = C.line; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(PAD, y); ctx.lineTo(W - PAD, y); ctx.stroke();
   y += 56;

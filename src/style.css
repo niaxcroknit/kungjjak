@@ -481,3 +481,24 @@ body{word-break:keep-all;overflow-wrap:break-word}
 .img-share{margin-top:6px;min-height:44px}
 .shot-wrap{background:var(--paper);border-radius:18px;padding:10px;box-shadow:var(--shadow);max-height:58vh;overflow:auto}
 .shot{display:block;width:100%;height:auto;border-radius:10px}
+
+/* ---------- 답변 마감일 ---------- */
+.due-chip{justify-self:start;font-size:13px;font-weight:800;padding:4px 11px;border-radius:999px;background:rgba(255,255,255,.18);color:#fff}
+.tk-pill.due{background:var(--warn-soft);color:var(--warn)}
+.due-label{display:grid;gap:6px;font-size:14px;font-weight:700;color:var(--muted)}
+input[type="date"].field{min-height:48px}
+
+/* ---------- 정한 것 ---------- */
+.decided{border:2px solid var(--accent);gap:6px}
+.dec-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.dec-head b{font-size:18px;color:var(--accent)}
+.dec-list{list-style:none;margin:0;padding:0;display:grid}
+.dec-list li{display:grid;grid-template-columns:minmax(0,7.5em) minmax(0,1fr) auto;gap:10px;align-items:center;padding-block:10px;border-top:1px solid var(--line)}
+.dec-list li:first-child{border-top:0}
+.dec-q{color:var(--muted);font-size:14px;font-weight:600}
+.dec-v{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;min-width:0}
+.dec-v b{font-size:16px;overflow-wrap:anywhere}
+.dec-v .small{font-size:12px}
+.decide-btn{min-height:44px;margin-top:4px;border-color:var(--accent);color:var(--accent)}
+.log .dot{width:26px;height:26px;border-radius:50%;display:grid;place-items:center;background:var(--accent-soft);color:var(--accent);font-weight:800;font-size:13px}
+@media (max-width:400px){.dec-list li{grid-template-columns:minmax(0,1fr) auto}.dec-q{grid-column:1/-1}}

@@ -184,3 +184,44 @@ begin
 end $$;
 create trigger answers_track_history before insert or update on public.answers
   for each row execute function public.answers_track_history();
+
+-- ===== 2026-11 확정하기 + 답변 마감일 (migration: decisions_and_deadline) =====
+-- 확정하기 + 답변 마감일
+alter table public.trips
+  add column if not exists deadline date,
+  add column if not exists decisions jsonb not null default '{}'::jsonb
+    check (jsonb_typeof(decisions) = 'object' and pg_column_size(decisions) < 30000),
+  add column if not exists decision_log jsonb not null default '[]'::jsonb;
+
+-- 마감 버튼을 눌렀거나, 마감일(한국 날짜 기준 그날 끝)이 지나면 답을 못 씀
+create or replace function private.trip_unlocked(t uuid)
+returns boolean language sql stable security definer set search_path = '' as $$
+  select exists (select 1 from public.trips where id = t and not locked
+    and (deadline is null or deadline >= (now() at time zone 'Asia/Seoul')::date));
+$$;
+
+-- 코드·방장·생성일은 못 바꿈. 정한 것(decisions)이 바뀌면 서버가 직접 기록을 남김 (앱이 보낸 기록은 무시)
+create or replace function public.trips_guard()
+returns trigger language plpgsql set search_path = '' as $$
+declare k text; o text; n text; log jsonb;
+begin
+  if new.code is distinct from old.code or new.owner_id is distinct from old.owner_id
+     or new.created_at is distinct from old.created_at or new.id is distinct from old.id then
+    raise exception 'code, owner and created_at cannot be changed';
+  end if;
+  log := coalesce(old.decision_log, '[]'::jsonb);
+  if new.decisions is distinct from old.decisions then
+    for k in select jsonb_object_keys(coalesce(old.decisions, '{}'::jsonb)) union select jsonb_object_keys(coalesce(new.decisions, '{}'::jsonb)) loop
+      o := old.decisions -> k ->> 'v';
+      n := new.decisions -> k ->> 'v';
+      if o is distinct from n then
+        log := log || jsonb_build_array(jsonb_build_object('q', k, 'from', o, 'to', n, 't', (extract(epoch from now()) * 1000)::bigint));
+      end if;
+    end loop;
+    if jsonb_array_length(log) > 300 then
+      log := (select coalesce(jsonb_agg(e order by i), '[]'::jsonb) from jsonb_array_elements(log) with ordinality as x(e, i) where i > jsonb_array_length(log) - 300);
+    end if;
+  end if;
+  new.decision_log := log;
+  return new;
+end $$;

@@ -68,7 +68,12 @@ let homeCh = null, tripCh = null;
 
 const isEx = id => id.startsWith('ex-');
 const isOwner = () => trip && me && trip.owner_id === me.id;
-const editable = () => trip && !trip.locked;
+// 답변 마감일 (한국 날짜 기준, 그날 끝까지 답할 수 있어요. 서버도 같은 기준으로 막아요)
+const todayKST = () => new Date(Date.now() + 9 * 3600e3).toISOString().slice(0, 10);
+const pastDeadline = (t = trip) => !!(t?.deadline && t.deadline < todayKST());
+const fmtDay = iso => { const [y, m, d] = iso.split('-').map(Number); return `${m}/${d}(${'일월화수목금토'[new Date(y, m - 1, d).getDay()]})`; };
+const dday = (t = trip) => { if (!t?.deadline) return ''; const n = Math.round((Date.parse(t.deadline) - Date.parse(todayKST())) / 864e5); return n < 0 ? '마감됨' : n === 0 ? '오늘 마감' : `D-${n}`; };
+const editable = () => trip && !trip.locked && !pastDeadline();
 
 /* ================= routing ================= */
 function go(screen) {
@@ -150,7 +155,7 @@ function renderHome() {
     el('div', { class: 'tk-main' },
       el('div', { class: 'tk-meta' },
         el('span', { class: 'tk-pill', text: `${t.count}명` }),
-        t.locked ? el('span', { class: 'tk-pill lock', text: '마감' }) : null,
+        t.locked || pastDeadline(t) ? el('span', { class: 'tk-pill lock', text: '마감' }) : t.deadline ? el('span', { class: 'tk-pill due', text: `${dday(t)} · ${fmtDay(t.deadline)}까지` }) : null,
         t.owner_id === me.id ? el('span', { class: 'tk-pill own', text: '방장' }) : null),
       el('b', { class: 'tk-name', text: t.name }),
       t.note ? el('span', { class: 'small', text: t.note }) : null),
@@ -173,6 +178,7 @@ function renderHome() {
 function createSheet() {
   const name = el('input', { class: 'field', id: 'c-name', maxlength: '30', placeholder: '예: 제주 2박 3일' });
   const note = el('input', { class: 'field', id: 'c-note', maxlength: '60', placeholder: '메모 (선택) 예: 11/14~16' });
+  const due = el('input', { class: 'field', id: 'c-due', type: 'date', min: todayKST(), 'aria-label': '답변 마감일' });
   const btn = el('button', { class: 'btn', type: 'button', disabled: '' }, '기본 질문으로 만들기');
   const btn2 = el('button', { class: 'btn line', type: 'button', disabled: '' }, '질문 고르고 만들기');
   name.addEventListener('input', () => { btn.disabled = btn2.disabled = !name.value.trim(); });
@@ -180,6 +186,7 @@ function createSheet() {
     btn.disabled = btn2.disabled = true;
     try {
       const t = must(await sb.rpc('create_trip', { p_name: name.value.trim(), p_note: note.value.trim() }));
+      if (due.value) await sb.from('trips').update({ deadline: due.value }).eq('id', t.id);
       closeSheet(); loadMyTrips(); await openTrip(t.id);
       if (edit) questionsSheet(); else toast('여행을 만들었어요. 친구들에게 코드를 보내세요');
     } catch (e) { console.error(e); toast(errText(e)); btn.disabled = btn2.disabled = false; }
@@ -187,6 +194,7 @@ function createSheet() {
   btn.addEventListener('click', () => make(false));
   btn2.addEventListener('click', () => make(true));
   openSheet('새 여행', el('div', { class: 'card' }, el('h3', { text: '여행 이름' }), name, note,
+    el('label', { class: 'due-label', for: 'c-due' }, el('span', { text: '답변 마감일 (선택)' }), due),
     el('p', { class: 'small', text: `기본 질문 ${DEFAULT_Q.length}개로 시작해요. 질문은 나중에 '여행 관리'에서도 넣고 빼고 고칠 수 있어요.` }),
     el('div', { class: 'stack-btns' }, btn, btn2)));
   name.focus();
@@ -281,7 +289,8 @@ function renderTrip() {
       el('button', { class: 'iconbtn', type: 'button', 'aria-label': '설정', onclick: settingsSheet }, '⚙')),
     el('div', { class: 'pass' },
       el('div', { class: 'pass-main' },
-        el('h1', {}, trip.name, trip.locked ? el('span', { class: 'tag lock', text: '마감' }) : null),
+        el('h1', {}, trip.name, !editable() ? el('span', { class: 'tag lock', text: '마감' }) : null),
+        trip.deadline && editable() ? el('div', { class: 'due-chip', text: `${dday()} · ${fmtDay(trip.deadline)}까지 답하기` }) : null,
         el('div', { class: 'pass-meta', id: 'status' }, faces(trip.members),
           el('span', { text: [`${trip.members.length}명`, trip.note].filter(Boolean).join(' · ') }))),
       el('div', { class: 'pass-foot' },
@@ -353,7 +362,8 @@ function progressCard() {
 function poke(waiting, doneN, total) {
   const names = waiting.map(callName).join(', ');
   const link = inviteLink(trip.code) || PLAY_URL;
-  const text = `[쿵짝트립] 콕! ${names}\n'${trip.name}' 체크 좀 해줘. ${total}명 중 ${doneN}명은 끝났어!\n\n${link}`;
+  const due = trip.deadline ? ` ${fmtDay(trip.deadline)}까지야!` : '';
+  const text = `[쿵짝트립] 콕! ${names}\n'${trip.name}' 체크 좀 해줘.${due} ${total}명 중 ${doneN}명은 끝났어!\n\n${link}`;
   shareText(text, '콕 찌르기', '콕 찌르기 문구를 복사했어요. 카톡에 붙여넣으세요');
 }
 
@@ -394,7 +404,7 @@ function jumpSheet() {
 function renderMine() {
   const p = $('#body'); if (!p) return; p.replaceChildren();
   const ed = editable(), total = N(), n = answered(mine);
-  if (!ed) p.append(el('div', { class: 'notice', text: '마감된 여행이에요. 답을 볼 수만 있어요.' }));
+  if (!ed) p.append(el('div', { class: 'notice', text: trip.locked ? '마감된 여행이에요. 답을 볼 수만 있어요.' : `마감일(${fmtDay(trip.deadline)})이 지나서 답을 볼 수만 있어요.` }));
 
   if (step >= total) {   // 끝
     const skipped = total - n;
@@ -563,7 +573,72 @@ function resultCard(q, ids, V, kind) {
     const common = sets[0]?.filter(o => sets.every(s => s.includes(o))) || [];
     if (common.length) c.append(el('div', { class: 'common', text: '모두 고른 것 · ' + common.join(', ') }));
   }
+  if ((kind === 'bad' || kind === 'part') && isOwner() && !Object.keys(V).some(isEx))
+    c.append(el('button', { class: 'btn line decide-btn', type: 'button', onclick: () => decideSheet(q, ids, V) }, '이걸로 정하기'));
   return c;
+}
+
+/* ----- 정한 것 (방장이 확정) ----- */
+const decisionsNow = () => { const d = trip?.decisions || {}; return Object.fromEntries(Object.entries(d).filter(([k, v]) => v?.v && Q.some(q => q.id === k))); };
+const dayOf = ms => { const d = new Date(ms); return `${d.getMonth() + 1}/${d.getDate()}`; };
+function decidedCard(qs) {
+  const dec = decisionsNow(), log = trip.decision_log || [];
+  return el('div', { class: 'card decided' },
+    el('div', { class: 'dec-head' }, el('b', { text: `정한 것 ${qs.length}개` }),
+      log.length ? el('button', { class: 'linkbtn plain', type: 'button', onclick: () => decisionLogSheet() }, '정한 기록') : null),
+    el('ul', { class: 'dec-list' }, qs.map(q => {
+      const n = log.filter(h => h.q === q.id && h.to).length;
+      return el('li', {},
+        el('span', { class: 'dec-q', text: q.t }),
+        el('span', { class: 'dec-v' }, el('b', { text: dec[q.id].v }),
+          el('span', { class: 'small', text: `${dayOf(dec[q.id].at || Date.now())} 정함` }),
+          n > 1 ? el('button', { class: 'moved', type: 'button', onclick: () => decisionLogSheet(q.id) }, '바뀜') : null),
+        isOwner() ? el('button', { class: 'mini', type: 'button', onclick: () => decideSheet(q) }, '바꾸기') : null);
+    })));
+}
+async function saveDecision(q, v) {
+  const next = { ...(trip.decisions || {}) };
+  if (v) next[q.id] = { v, at: Date.now() }; else delete next[q.id];
+  try {
+    const r = must(await sb.from('trips').update({ decisions: next }).eq('id', tripId).select('decisions, decision_log').maybeSingle());
+    trip.decisions = r?.decisions || next; if (r?.decision_log) trip.decision_log = r.decision_log;
+    closeSheet(); toast(v ? `'${v}'(으)로 정했어요` : '다시 얘기할 것으로 돌렸어요'); renderTrip();
+  } catch (e) { console.error(e); toast(errText(e)); }
+}
+function decideSheet(q, ids, V) {
+  if (!isOwner()) return;
+  if (!ids) { const real = realPeople(); V = real; ids = Object.keys(real); }
+  const cur = decisionsNow()[q.id]?.v || '';
+  const choices = [];
+  if (q.type === 'dates') { const both = commonDates(q, ids.map(id => V[id])); if (both.length) choices.push(fmtDates(both)); }
+  groupsFor(q, ids, V).forEach(g => { if (g.text && g.text !== ANY && !choices.includes(g.text)) choices.push(g.text); });
+  let pickV = cur;
+  const own = el('input', { class: 'field', id: 'd-own', maxlength: '60', placeholder: '직접 쓰기 (예: 호텔 1박 + 에어비앤비 1박)' });
+  if (cur && !choices.includes(cur)) own.value = cur;
+  const ok = el('button', { class: 'btn big', type: 'button' }, '이걸로 정하기');
+  const list = el('div', { class: 'opts' });
+  const draw = () => list.replaceChildren(...choices.map(c => el('button', { class: 'opt', type: 'button', 'aria-pressed': String(pickV === c && !own.value.trim()),
+    onclick: () => { pickV = c; own.value = ''; draw(); sync(); } }, el('span', { text: c }), el('span', { class: 'tick', text: pickV === c && !own.value.trim() ? '✓' : '' }))));
+  const value = () => own.value.trim() || pickV;
+  const sync = () => { ok.disabled = !value() || value() === cur; };
+  own.addEventListener('input', () => { draw(); sync(); });
+  ok.addEventListener('click', () => { ok.disabled = true; saveDecision(q, value()); });
+  draw(); sync();
+  openSheet(q.t, [
+    el('p', { class: 'small', text: '정하면 결과 맨 위 "정한 것"으로 올라가요. 친구들도 바로 보고, 바꾸면 기록이 남아요.' }),
+    el('div', { class: 'card' }, list, own), ok,
+    cur ? el('button', { class: 'linkbtn plain center', type: 'button', onclick: () => saveDecision(q, '') }, '정한 거 취소하고 다시 얘기하기') : null]);
+}
+function decisionLogSheet(qid) {
+  const items = (trip.decision_log || []).filter(h => !qid || h.q === qid).slice().reverse();
+  const body = items.length ? el('div', { class: 'card' }, el('ul', { class: 'log' }, items.slice(0, 150).map(h => {
+    const q = qById(h.q); if (!q) return null;
+    return el('li', {}, el('span', { class: 'dot', text: h.to ? '✓' : '↺' }), el('div', { class: 'what' },
+      qid ? null : el('b', { text: q.t }),
+      el('div', {}, h.from ? el('span', { class: 'arrow', text: `${h.from} → ` }) : null, el('ins', { text: h.to || '다시 얘기하기로' })),
+      el('div', { class: 'small', text: fmt(h.t) + ' · 방장' })));
+  }))) : el('div', { class: 'card empty', text: '아직 정한 게 없어요.' });
+  openSheet(qid ? `${qById(qid)?.t || ''} · 정한 기록` : '정한 기록', [body]);
 }
 
 async function renderAll() {
@@ -577,17 +652,23 @@ async function renderAll() {
   if (useEx) p.append(el('div', { class: 'notice', text: '아직 친구 답이 없어서 예시 친구 2명으로 보여줘요. 친구가 답하면 바뀌어요.' }));
   if (!ids.length) return;
 
-  const vs = {}, cnt = { ok: 0, part: 0, bad: 0 };
-  Q.forEach(q => { if (q.type === 'text') return; vs[q.id] = verdict(q, ids.map(id => V[id])); if (cnt[vs[q.id]] != null) cnt[vs[q.id]]++; });
+  const dec = decisionsNow();
+  const vs = {}, cnt = { ok: 0, part: 0, bad: 0, decided: 0 };
+  Q.forEach(q => {
+    if (q.type === 'text') return;
+    vs[q.id] = dec[q.id] && !useEx ? 'decided' : verdict(q, ids.map(id => V[id]));
+    if (cnt[vs[q.id]] != null) cnt[vs[q.id]]++;
+  });
   const by = k => Q.filter(q => vs[q.id] === k);
 
   p.append(el('div', { class: 'hero' },
-    el('div', { class: 'big ' + (cnt.bad ? 'red' : 'green'), text: cnt.bad ? `얘기할 것 ${cnt.bad}개` : '다 맞았어요' }),
-    el('div', { class: 'small' }, faces(ids), ` ${ids.length}명 · 같음 ${cnt.ok} · 일부 같음 ${cnt.part}`),
+    el('div', { class: 'big ' + (cnt.bad ? 'red' : 'green'), text: cnt.bad ? `얘기할 것 ${cnt.bad}개` : cnt.decided ? '다 정했어요' : '다 맞았어요' }),
+    el('div', { class: 'small' }, faces(ids), ` ${ids.length}명 · 정함 ${cnt.decided} · 같음 ${cnt.ok} · 일부 같음 ${cnt.part}`),
     el('button', { class: 'btn line img-share', type: 'button', onclick: () => useEx
       ? toast('친구가 2명 이상 답하면 결과 이미지를 만들 수 있어요')
       : resultImageSheet({ ids, V, vs, cnt, by }) }, '결과 이미지로 공유')));
 
+  if (cnt.decided) p.append(decidedCard(by('decided')));
   by('bad').forEach(q => p.append(resultCard(q, ids, V, 'bad')));
 
   const fold = (title, kids) => { if (!kids.length) return; const d = el('details', { class: 'fold' }, el('summary', {}, title)); kids.forEach(k => d.append(k)); p.append(d); };
@@ -618,11 +699,12 @@ async function resultImageSheet({ ids, V, vs, cnt, by }) {
       return { t: q.t, note, groups: groupsFor(q, ids, V).map(g => ({ text: g.text, names: g.who.map(imgName).join(', ') })) };
     });
     const ok = by('ok').map(q => { const pk = ids.map(id => cellText(q, V[id])).filter(t => t && t !== ANY); return { t: q.t, a: pk[0] || '모두 상관없음' }; });
+    const dec = decisionsNow(); const decided = by('decided').map(q => ({ t: q.t, a: dec[q.id].v }));
     const d = new Date();
     const cv = await drawResult({
       name: trip.name, logo: LOGO,
       meta: [`${ids.length}명 · ${ids.map(imgName).join(', ')}`, trip.note, `${d.getMonth() + 1}월 ${d.getDate()}일 기준`].filter(Boolean).join('  ·  '),
-      counts: cnt, bad, ok,
+      counts: cnt, bad, ok, decided,
       url: (WEB_URL || '').replace(/^https?:\/\//, ''),
     });
     const name = `kungjjak-${trip.code}.png`;
@@ -630,7 +712,7 @@ async function resultImageSheet({ ids, V, vs, cnt, by }) {
     const go = el('button', { class: 'btn big', type: 'button' }, '단톡방에 공유하기');
     go.addEventListener('click', async () => { go.disabled = true; try { await shareImage(cv, name); } finally { go.disabled = false; } });
     openSheet('결과 이미지', [el('div', { class: 'shot-wrap' }, img), go,
-      el('p', { class: 'small center-text', text: '얘기할 것과 모두 같은 답이 들어가요. 각자 적은 글은 빠져요.' })]);
+      el('p', { class: 'small center-text', text: '정한 것, 얘기할 것, 모두 같은 답이 들어가요. 각자 적은 글은 빠져요.' })]);
   } catch (e) { console.error(e); openSheet('결과 이미지', [el('div', { class: 'card empty', text: '이미지를 만들지 못했어요. 다시 해주세요.' })]); }
 }
 async function shareImage(cv, name) {
@@ -688,6 +770,14 @@ function settingsSheet() {
     cards.push(el('div', { class: 'card' }, el('h3', { text: '질문' }),
       el('p', { class: 'small', text: `지금 ${N()}개${trip.questions ? ' (직접 고친 목록)' : ' (기본 질문)'}. 넣고, 빼고, 문구와 선택지를 고칠 수 있어요.` }),
       el('div', { class: 'row-btns' }, el('button', { class: 'btn', type: 'button', onclick: () => questionsSheet() }, '질문 편집'))));
+
+    const dd = el('input', { class: 'field', id: 's-due', type: 'date', min: todayKST() }); dd.value = trip.deadline || '';
+    const dsv = el('button', { class: 'btn', type: 'button' }, '저장');
+    dsv.addEventListener('click', () => busy(dsv, async () => must(await sb.from('trips').update({ deadline: dd.value || null }).eq('id', tripId)), dd.value ? `${fmtDay(dd.value)}까지로 정했어요` : '마감일을 없앴어요'));
+    const dclr = el('button', { class: 'btn line', type: 'button', onclick: () => { dd.value = ''; dsv.click(); } }, '마감일 없애기');
+    cards.push(el('div', { class: 'card' }, el('h3', { text: '답변 마감일' }),
+      el('p', { class: 'small', text: '이 날까지 답할 수 있어요. 날짜가 지나면 자동으로 마감돼요.' }), dd,
+      el('div', { class: 'row-btns' }, dsv, trip.deadline ? dclr : null)));
 
     const lk = el('button', { class: trip.locked ? 'btn line' : 'btn danger', type: 'button' }, trip.locked ? '마감 풀기' : '답변 마감하기');
     lk.addEventListener('click', () => busy(lk, async () => must(await sb.from('trips').update({ locked: !trip.locked }).eq('id', tripId)), trip.locked ? '마감을 풀었어요' : '마감했어요').then(closeSheet));
@@ -844,7 +934,7 @@ function accountSheet() {
 }
 
 /* ================= sheet ================= */
-function openSheet(title, body) { $('#sheet-title').textContent = title; $('#sheet-body').replaceChildren(...[body].flat()); $('#sheet').hidden = false; }
+function openSheet(title, body) { $('#sheet-title').textContent = title; $('#sheet-body').replaceChildren(...[body].flat().filter(x => x != null && x !== false)); $('#sheet').hidden = false; }
 function closeSheet() { $('#sheet').hidden = true; }
 $('#sheet-close').addEventListener('click', closeSheet);
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
